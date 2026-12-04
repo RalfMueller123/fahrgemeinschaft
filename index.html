@@ -321,7 +321,14 @@ function simulate(){
     m.forEach(function(i){part[i]++;});
     var info={date:date,members:m,mask:maskOf(m),canDrive:{},driver:null,auto:null,solo:false,alone:false,overridden:false,nobody:false};
     m.forEach(function(i){info.canDrive[i]=drives(i)&&byDate[date][i].canDrive!==false;});
-    if(m.length===1){if(drives(m[0])){info.solo=true;info.driver=m[0];}else{info.alone=true;info.nobody=true;}}
+    var dm=m.filter(drives);
+    // Nur einer kann überhaupt fahren (die anderen fahren nie): zählt wie eine Einzelfahrt
+    if(m.length===1||dm.length===1){
+      info.riders=m.filter(function(i){return i!==dm[0];});
+      if(dm.length&&info.canDrive[dm[0]]){info.solo=true;info.driver=dm[0];}
+      else if(m.length===1){info.alone=true;info.nobody=true;}
+      else info.nobody=true;
+    }
     else if(m.length>=2){
       var c=cnt[info.mask]=cnt[info.mask]||zero(0);
       var cands=m.filter(function(i){return info.canDrive[i];});
@@ -339,7 +346,7 @@ function simulate(){
   dates.forEach(function(d){var x=days[d];
     if(d>today)return;
     x.members.forEach(function(i){went[i]++;});
-    if(x.members.length>=2&&!x.nobody){
+    if(x.members.length>=2&&!x.nobody&&!x.solo){
       shared++; drove[x.driver]++;
       x.members.forEach(function(i){if(drives(i)&&i!==x.driver)saved[i]++;});
     }});
@@ -428,8 +435,9 @@ function dayHtml(sim){
     sign='<div class="sign"><p class="s-top">Noch offen</p><p class="s-big">Niemand eingetragen</p><p class="s-sub">Sobald zwei oder mehr zusagen, steht hier, wer fährt.</p></div>';
   }else if(info.alone){
     sign='<div class="sign"><p class="s-top">Noch offen</p><p class="s-big">Nur '+esc(nm(info.members[0]))+' eingetragen</p><p class="s-sub">'+esc(nm(info.members[0]))+' fährt nicht selbst. Es braucht noch jemanden, der fährt.</p></div>';
-  }else if(n===1){
-    sign='<div class="sign"><p class="s-top">Einzelfahrt</p><p class="s-big">'+esc(nm(info.driver))+' fährt allein</p><p class="s-sub">Einzelfahrten zählen nicht für die Reihenfolge.</p></div>';
+  }else if(info.solo){
+    var rd=info.riders||[];
+    sign='<div class="sign"><p class="s-top">Einzelfahrt</p><p class="s-big">'+esc(nm(info.driver))+(rd.length?' fährt, '+esc(label(rd))+' '+(rd.length>1?'fahren':'fährt')+' mit':' fährt allein')+'</p><p class="s-sub">Einzelfahrten zählen nicht für die Reihenfolge'+(rd.length?', auch wenn nur jemand mitfährt, der nie selbst fährt':'')+'.</p></div>';
   }else if(info.nobody){
     sign='<div class="sign"><p class="s-top">Fahrer</p><p class="s-big">Niemand kann fahren</p><p class="s-sub">Keiner der Eingetragenen kann an diesem Tag fahren.</p></div>';
   }else{
@@ -460,7 +468,7 @@ function dayHtml(sim){
     acts+='</div>';
   }
   var ov='';
-  if(n>=2&&info.members.filter(drives).length>0){
+  if(n>=2&&info.members.filter(drives).length>1){
     var opts='<option value="">Berechnete Reihenfolge</option>';
     info.members.filter(drives).forEach(function(i){opts+='<option value="'+i+'"'+(overrides[sel]===i?' selected':'')+'>'+esc(nm(i))+' ist gefahren</option>';});
     ov='<details class="ovr" id="ovr"'+((ovrOpen||overrides[sel]!==undefined)?' open':'')+'><summary>Es ist jemand anders gefahren</summary><select id="ovsel" aria-label="Tatsächlicher Fahrer">'+opts+'</select><p class="hint">Gilt nur für diesen Tag und zählt dann für die Reihenfolge.</p></details>';
@@ -474,7 +482,7 @@ function overviewHtml(sim){
   var cur=(sim.days[sel]||{}).mask||0, rows='';
   groupMasks().forEach(function(m){
     var mem=membersOf(m), drv=mem.filter(drives);
-    if(!drv.length)return;
+    if(drv.length<2)return;
     var c=sim.cnt[m]||zero(0), nx=choose(drv,c,sim.totAll,sim.last), chips='';
     drv.forEach(function(i){
       chips+='<span class="cc'+(i===nx?' next':'')+'">'+esc(nm(i))+' <span class="num">'+c[i]+'</span>'+(i===nx?' <em>dran</em>':'')+'</span>';
@@ -604,8 +612,8 @@ function weekHtml(sim){
   }
   body+='<tr class="drv"><td class="who">Es fährt</td>'+days.map(function(d){
     var x=sim.days[d], t='–';
-    if(x&&x.members.length>=2&&x.driver!==null)t='<b>'+esc(nm(x.driver))+'</b>';
-    else if(x&&x.solo)t='allein';
+    if(x&&x.solo)t=(x.riders&&x.riders.length)?esc(nm(x.driver))+' (einzeln)':'allein';
+    else if(x&&x.members.length>=2&&x.driver!==null)t='<b>'+esc(nm(x.driver))+'</b>';
     else if(x&&x.members.length)t='offen';
     return '<td>'+t+'</td>';
   }).join('')+'</tr>';
@@ -624,7 +632,7 @@ function historyHtml(sim){
   var ds=sim.past.slice().reverse().slice(0,12), rows='';
   ds.forEach(function(d){
     var x=sim.days[d], who;
-    if(x.solo)who=esc(nm(x.driver))+' (allein)';
+    if(x.solo)who=esc(nm(x.driver))+((x.riders&&x.riders.length)?' (Einzelfahrt)':' (allein)');
     else if(x.nobody)who='offen';
     else who=esc(nm(x.driver))+(x.overridden?' (von Hand)':'');
     rows+='<tr><td>'+esc(fShort.format(parse(d)))+'</td><td>'+esc(label(x.members))+'</td><td>'+who+'</td></tr>';
@@ -634,7 +642,7 @@ function historyHtml(sim){
 }
 
 function rulesHtml(){
-  return '<details class="card"><summary>So wird gerechnet</summary><p class="hint">In jeder Gruppe fährt, wer in genau dieser Gruppe bisher am seltensten gefahren ist. Bei Gleichstand fährt, wer insgesamt weniger gefahren ist, danach wer länger nicht dran war. Wer eingetragen ist, aber nicht fahren kann, behält seinen Rückstand und ist beim nächsten Mal in dieser Gruppe wieder vorn. Wer im Urlaub ist, sagt ab und kommt an diesem Tag in keiner Gruppe vor. Wer eine Standardwoche festgelegt hat, gilt an diesen Tagen automatisch als dabei oder nicht dabei, bis er für den Tag selbst antwortet. Die Gruppenübersicht zählt bereits geplante Tage mit. Wer als „fährt nie“ markiert ist, fährt immer nur mit und wird bei der Reihenfolge nicht berücksichtigt. Einzelfahrten zählen nicht. Wird ein früherer Tag nachträglich geändert, werden spätere Tage neu gerechnet.</p></details>';
+  return '<details class="card"><summary>So wird gerechnet</summary><p class="hint">In jeder Gruppe fährt, wer in genau dieser Gruppe bisher am seltensten gefahren ist. Bei Gleichstand fährt, wer insgesamt weniger gefahren ist, danach wer länger nicht dran war. Wer eingetragen ist, aber nicht fahren kann, behält seinen Rückstand und ist beim nächsten Mal in dieser Gruppe wieder vorn. Wer im Urlaub ist, sagt ab und kommt an diesem Tag in keiner Gruppe vor. Wer eine Standardwoche festgelegt hat, gilt an diesen Tagen automatisch als dabei oder nicht dabei, bis er für den Tag selbst antwortet. Die Gruppenübersicht zählt bereits geplante Tage mit. Wer als „fährt nie“ markiert ist, fährt immer nur mit und wird bei der Reihenfolge nicht berücksichtigt. Einzelfahrten zählen nicht, auch dann nicht, wenn außer dem Fahrer nur jemand mitfährt, der nie selbst fährt. Wird ein früherer Tag nachträglich geändert, werden spätere Tage neu gerechnet.</p></details>';
 }
 
 function formHtml(first){
