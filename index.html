@@ -498,7 +498,7 @@ function totalsHtml(sim){
     var dr=drives(i);
     rows+='<tr><td>'+esc(nm(i))+'</td><td class="r">'+(dr?sim.tot[i]:'–')+'</td><td class="r">'+(dr?sim.tot[i]*KM*2:'–')+'</td><td class="r">'+sim.part[i]+'</td></tr>';
   }
-  return '<section class="card"><h2>Insgesamt</h2><div class="tw"><table><thead><tr><th>Name</th><th class="r">Fahrten</th><th class="r">km</th><th class="r">Tage dabei</th></tr></thead><tbody>'+rows+'</tbody></table></div><p class="hint">Gezählt werden Fahrten in Gruppen ab zwei Personen. Eine Fahrt sind '+(KM*2)+' km.</p></section>';
+  return '<section class="card"><h2>Insgesamt</h2><div class="tw"><table><thead><tr><th>Name</th><th class="r">Fahrten</th><th class="r">km</th><th class="r">Tage dabei</th></tr></thead><tbody>'+rows+'</tbody></table></div><p class="hint">Gezählt werden Fahrten, bei denen mindestens zwei dabei sind, die selbst fahren können. Eine Fahrt sind '+(KM*2)+' km.</p></section>';
 }
 
 var fNum=new Intl.NumberFormat('de-DE',{maximumFractionDigits:1});
