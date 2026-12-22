@@ -158,6 +158,11 @@ tr.mine .cell{box-shadow:inset 0 0 0 2px var(--l)}
 .cell.no{background:var(--no-bg);color:var(--no-ink);--l:var(--no-line)}
 .cell.open{background:var(--open-bg);color:var(--open-ink);--l:var(--open-line)}
 .cell.we{background:transparent;box-shadow:none;color:var(--muted)}
+.cell.free{background:var(--soft);box-shadow:none;color:var(--muted)}
+.hol{margin-top:10px;padding:12px 14px;border-radius:12px;background:var(--soft)}
+.hol p{font-weight:600}
+.hol ul{list-style:none;margin:4px 0 0;padding:0}
+.hol b{display:inline-block;min-width:88px;font-weight:500;font-variant-numeric:tabular-nums}
 .cell small{font:500 10px/1.2 var(--f-body);opacity:.8;margin-top:2px}
 .wk tr.drv td{padding-top:6px;font-size:13px;text-align:center;color:var(--muted);overflow-wrap:anywhere}
 .wk tr.drv td.who{text-align:left}
@@ -246,6 +251,22 @@ function ymd(d){return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate
 function parse(s){var a=s.split('-').map(Number);return new Date(a[0],a[1]-1,a[2]);}
 function addDays(s,n){var d=parse(s);d.setDate(d.getDate()+n);return ymd(d);}
 function weekend(s){var w=parse(s).getDay();return w===0||w===6;}
+/* ---------- Feiertage in Baden-Württemberg, dazu Heiligabend und Silvester ---------- */
+var FIX={'01-01':'Neujahr','01-06':'Heilige Drei Könige','05-01':'Tag der Arbeit','10-03':'Tag der Deutschen Einheit','11-01':'Allerheiligen',
+  '12-24':'Heiligabend','12-25':'1. Weihnachtstag','12-26':'2. Weihnachtstag','12-31':'Silvester'};
+// Abstand in Tagen zum Ostersonntag
+var MOV={'-2':'Karfreitag','1':'Ostermontag','39':'Christi Himmelfahrt','50':'Pfingstmontag','60':'Fronleichnam'};
+var easterCache={};
+function easter(y){
+  if(easterCache[y])return easterCache[y];
+  var a=y%19,b=Math.floor(y/100),c=y%100,h=(19*a+b-Math.floor(b/4)-Math.floor((b-Math.floor((b+8)/25)+1)/3)+15)%30,
+    l=(32+2*(b%4)+2*Math.floor(c/4)-h-c%4)%7,m=Math.floor((a+11*h+22*l)/451),x=h+l-7*m+114;
+  return easterCache[y]=Date.UTC(y,Math.floor(x/31)-1,x%31+1);
+}
+function holiday(s){
+  var a=s.split('-').map(Number);
+  return FIX[s.slice(5)]||MOV[(Date.UTC(a[0],a[1]-1,a[2])-easter(a[0]))/864e5]||null;
+}
 function stepWork(s,dir){var t=addDays(s,dir);while(weekend(t))t=addDays(t,dir);return t;}
 function firstWorkdayAfterToday(){var s=addDays(ymd(new Date()),1);while(weekend(s))s=addDays(s,1);return s;}
 var sel=firstWorkdayAfterToday();
@@ -267,7 +288,7 @@ var wk=mondayOf(sel);
 // defaults[p] ist eine Liste von Fassungen {from:'JJJJ-MM-TT', d:[Mo..Fr]} mit 1 = dabei, 0 = nicht dabei, null = offen.
 // Für einen Tag gilt die jüngste Fassung, die an diesem Tag schon galt. So ändern neue Einstellungen keine vergangenen Tage.
 function defAns(date,p){
-  var v=defaults[p]; if(!v||!v.length||weekend(date))return null;
+  var v=defaults[p]; if(!v||!v.length||weekend(date)||holiday(date))return null;
   var best=null;
   v.forEach(function(x){if(x&&typeof x.from==='string'&&x.from<=date&&(!best||x.from>=best.from))best=x;});
   if(!best||!Array.isArray(best.d))return null;
@@ -282,7 +303,7 @@ function answer(date,p){
   return {a:d,def:!!d,canDrive:true};
 }
 function effEntries(){
-  var list=entries.slice(), from=null;
+  var list=entries.filter(function(e){return !holiday(e.date);}), from=null; // an Feiertagen wird nicht gefahren
   for(var p=0;p<N;p++)(defaults[p]||[]).forEach(function(x){if(x&&x.from&&(!from||x.from<from))from=x.from;});
   if(!from)return list;
   var today=ymd(new Date()), end=addDays(today,42);
@@ -426,6 +447,10 @@ function dayHtml(sim){
   var info=sim.days[sel]||{members:[],canDrive:{},driver:null,mask:0};
   var n=info.members.length, today=ymd(new Date());
   var rel=sel===today?'heute':sel===addDays(today,1)?'morgen':sel===addDays(today,-1)?'gestern':'';
+  var nav='<div class="nav"><button data-act="step" data-d="-1" aria-label="Vorheriger Tag">‹</button><div class="d"><div class="big">'+esc(fLong.format(parse(sel)))+'</div><div class="rel">'+rel+'</div></div><button data-act="step" data-d="1" aria-label="Nächster Tag">›</button></div>'
+    +'<div class="pick"><input type="date" id="dsel" value="'+sel+'" aria-label="Datum wählen"><button class="small" data-act="today">Heute</button></div>';
+  var hol=holiday(sel);
+  if(hol)return '<section class="card">'+nav+'<div class="sign"><p class="s-top">Feiertag</p><p class="s-big">'+esc(hol)+'</p><p class="s-sub">An diesem Tag ist keine Fahrt nötig. Niemand muss zu- oder absagen.</p></div></section>';
   var out=[], open=[];
   for(var k=0;k<N;k++){if(info.members.indexOf(k)>=0)continue;if(answer(sel,k).a==='no')out.push(k);else open.push(k);}
   var sign;
@@ -473,8 +498,7 @@ function dayHtml(sim){
     info.members.filter(drives).forEach(function(i){opts+='<option value="'+i+'"'+(overrides[sel]===i?' selected':'')+'>'+esc(nm(i))+' ist gefahren</option>';});
     ov='<details class="ovr" id="ovr"'+((ovrOpen||overrides[sel]!==undefined)?' open':'')+'><summary>Es ist jemand anders gefahren</summary><select id="ovsel" aria-label="Tatsächlicher Fahrer">'+opts+'</select><p class="hint">Gilt nur für diesen Tag und zählt dann für die Reihenfolge.</p></details>';
   }
-  return '<section class="card"><div class="nav"><button data-act="step" data-d="-1" aria-label="Vorheriger Arbeitstag">‹</button><div class="d"><div class="big">'+esc(fLong.format(parse(sel)))+'</div><div class="rel">'+rel+'</div></div><button data-act="step" data-d="1" aria-label="Nächster Arbeitstag">›</button></div>'
-    +'<div class="pick"><input type="date" id="dsel" value="'+sel+'" aria-label="Datum wählen"><button class="small" data-act="today">Heute</button></div>'
+  return '<section class="card">'+nav
     +sign+cnt+'<ul class="plist">'+pl+'</ul>'+acts+ov+'</section>';
 }
 
@@ -602,6 +626,7 @@ function weekHtml(sim){
     var mine=(i===me);
     body+='<tr class="'+(mine?'mine':'')+'"><td class="who">'+esc(nm(i))+'</td>';
     days.forEach(function(d){
+      if(holiday(d)){body+='<td><div class="cell free" role="img" aria-label="'+esc(fLong.format(parse(d))+': Feiertag, '+holiday(d))+'">–</div></td>';return;}
       var x=answer(d,i), cls=x.a==='yes'?'yes':x.a==='no'?'no':'open', sym=x.a==='yes'?'✓':x.a==='no'?'✗':'?';
       var inner=sym+(x.def?'<small>Standard</small>':'');
       var lbl=nm(i)+', '+fLong.format(parse(d))+': '+(x.a==='yes'?'dabei':x.a==='no'?'nicht dabei':'keine Antwort')+(x.def?' (Standard)':'');
@@ -611,6 +636,7 @@ function weekHtml(sim){
     body+='</tr>';
   }
   body+='<tr class="drv"><td class="who">Es fährt</td>'+days.map(function(d){
+    if(holiday(d))return '<td>frei</td>';
     var x=sim.days[d], t='–';
     if(x&&x.solo)t=(x.riders&&x.riders.length)?esc(nm(x.driver))+' (einzeln)':'allein';
     else if(x&&x.members.length>=2&&x.driver!==null)t='<b>'+esc(nm(x.driver))+'</b>';
@@ -620,9 +646,11 @@ function weekHtml(sim){
   var title='KW '+isoWeek(wk)+' · '+fW.format(parse(wk))+' bis '+fW.format(parse(addDays(wk,4)));
   var hint=me===null?'Wähle auf der Startseite bei „Ich bin“, wer du bist. Dann kannst du hier deine Zeile antippen.'
     :'Tippe in deiner Zeile ('+esc(nm(me))+') auf einen Tag, um zwischen dabei und nicht dabei zu wechseln. Ein Tipp auf das Datum öffnet den Tag.';
+  var hs=days.filter(holiday).map(function(d){return '<li><b>'+esc(fShort.format(parse(d)))+'</b> '+esc(holiday(d))+'</li>';}).join('');
+  if(hs)hs='<div class="hol"><p>Feiertag, keine Fahrt nötig</p><ul>'+hs+'</ul></div>';
   return '<section class="card"><div class="wk-nav"><button data-act="wstep" data-d="-1" aria-label="Vorherige Woche">‹</button><div class="big">'+title+'</div><button data-act="wstep" data-d="1" aria-label="Nächste Woche">›</button></div>'
     +'<div class="pick"><button class="small" data-act="wtoday">Diese Woche</button></div>'
-    +'<div class="tw"><table class="wk">'+head+body+'</table></div>'
+    +'<div class="tw"><table class="wk">'+head+body+'</table></div>'+hs
     +'<div class="legend"><span style="--c:var(--yes-bg)">dabei</span><span style="--c:var(--no-bg)">nicht dabei</span><span style="--c:var(--open-bg)">noch keine Antwort</span></div>'
     +'<p class="hint">'+hint+' „Standard“ heißt: Die Antwort kommt aus der Standardwoche der Person.</p></section>';
 }
@@ -642,7 +670,7 @@ function historyHtml(sim){
 }
 
 function rulesHtml(){
-  return '<details class="card"><summary>So wird gerechnet</summary><p class="hint">In jeder Gruppe fährt, wer in genau dieser Gruppe bisher am seltensten gefahren ist. Bei Gleichstand fährt, wer insgesamt weniger gefahren ist, danach wer länger nicht dran war. Wer eingetragen ist, aber nicht fahren kann, behält seinen Rückstand und ist beim nächsten Mal in dieser Gruppe wieder vorn. Wer im Urlaub ist, sagt ab und kommt an diesem Tag in keiner Gruppe vor. Wer eine Standardwoche festgelegt hat, gilt an diesen Tagen automatisch als dabei oder nicht dabei, bis er für den Tag selbst antwortet. Die Gruppenübersicht zählt bereits geplante Tage mit. Wer als „fährt nie“ markiert ist, fährt immer nur mit und wird bei der Reihenfolge nicht berücksichtigt. Einzelfahrten zählen nicht, auch dann nicht, wenn außer dem Fahrer nur jemand mitfährt, der nie selbst fährt. Wird ein früherer Tag nachträglich geändert, werden spätere Tage neu gerechnet.</p></details>';
+  return '<details class="card"><summary>So wird gerechnet</summary><p class="hint">In jeder Gruppe fährt, wer in genau dieser Gruppe bisher am seltensten gefahren ist. Bei Gleichstand fährt, wer insgesamt weniger gefahren ist, danach wer länger nicht dran war. Wer eingetragen ist, aber nicht fahren kann, behält seinen Rückstand und ist beim nächsten Mal in dieser Gruppe wieder vorn. Wer im Urlaub ist, sagt ab und kommt an diesem Tag in keiner Gruppe vor. Wer eine Standardwoche festgelegt hat, gilt an diesen Tagen automatisch als dabei oder nicht dabei, bis er für den Tag selbst antwortet. An den Feiertagen in Baden-Württemberg sowie an Heiligabend und Silvester wird nicht gefahren, Antworten für diese Tage zählen nicht. Die Gruppenübersicht zählt bereits geplante Tage mit. Wer als „fährt nie“ markiert ist, fährt immer nur mit und wird bei der Reihenfolge nicht berücksichtigt. Einzelfahrten zählen nicht, auch dann nicht, wenn außer dem Fahrer nur jemand mitfährt, der nie selbst fährt. Wird ein früherer Tag nachträglich geändert, werden spätere Tage neu gerechnet.</p></details>';
 }
 
 function formHtml(first){
