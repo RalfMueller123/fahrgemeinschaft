@@ -180,7 +180,8 @@ tr.mine .cell{box-shadow:inset 0 0 0 2px var(--l)}
 .answ{margin-top:12px;font-weight:600;color:var(--warn)}
 .answ.done{color:var(--muted);font-weight:500}
 .yn{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.btn.yes[aria-pressed="false"],.btn.no[aria-pressed="false"]{background:var(--soft);color:var(--ink);border-color:transparent}
+.btn.drive{width:100%}
+.btn.yes[aria-pressed="false"],.btn.no[aria-pressed="false"],.btn.drive[aria-pressed="false"]{background:var(--soft);color:var(--ink);border-color:transparent}
 .btn.yes[aria-pressed="true"]{background:var(--yes-bg);color:var(--yes-ink);border:2px solid var(--yes-line)}
 .btn.no[aria-pressed="true"]{background:var(--no-bg);color:var(--no-ink);border:2px solid var(--no-line)}
 .groups{grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr))}
@@ -323,7 +324,23 @@ function setAnswer(date,p,want){
   if(want==='yes'){ops.push({op:'set',key:ek,value:{date:date,p:p,canDrive:true}});if(store[ak])ops.push({op:'delete',key:ak});}
   else if(want==='no'){ops.push({op:'set',key:ak,value:{date:date,p:p}});if(store[ek])ops.push({op:'delete',key:ek});}
   else{if(store[ek])ops.push({op:'delete',key:ek});if(store[ak])ops.push({op:'delete',key:ak});}
+  if(want!=='yes'&&overrides[date]===p)ops.push({op:'delete',key:'overrides/'+date});
   if(ops.length)write(ops);
+}
+// "Ich fahre an diesem Tag": sagt zu und trägt fest als Fahrer ein. Noch einmal tippen hebt nur die feste Eintragung auf.
+function setDriver(date,p){
+  var ok='overrides/'+date, ak='absent/'+date+'_'+p;
+  if(overrides[date]===p&&answer(date,p).a==='yes'){write([{op:'delete',key:ok}]);return;}
+  if(!mayReplace(date,p))return;
+  var ops=[{op:'set',key:'entries/'+date+'_'+p,value:{date:date,p:p,canDrive:true}},{op:'set',key:ok,value:{date:date,driver:p}}];
+  if(store[ak])ops.push({op:'delete',key:ak});
+  write(ops);
+}
+// Fragt nach, bevor die feste Eintragung einer anderen Person geändert wird.
+function mayReplace(date,p){
+  var o=overrides[date];
+  if(o===undefined||o===p||o===me||answer(date,o).a!=='yes')return true;
+  return window.confirm(nm(o)+' ist für diesen Tag fest als Fahrer eingetragen. Trotzdem ändern?');
 }
 
 function choose(cands,c,tot,last){
@@ -340,9 +357,10 @@ function simulate(){
   dates.forEach(function(date){
     var m=Object.keys(byDate[date]).map(Number).sort(function(a,b){return a-b;});
     m.forEach(function(i){part[i]++;});
-    var info={date:date,members:m,mask:maskOf(m),canDrive:{},driver:null,auto:null,solo:false,alone:false,overridden:false,nobody:false};
+    var info={date:date,members:m,mask:maskOf(m),canDrive:{},driver:null,auto:null,solo:false,alone:false,overridden:false,fixed:false,nobody:false};
     m.forEach(function(i){info.canDrive[i]=drives(i)&&byDate[date][i].canDrive!==false;});
-    var dm=m.filter(drives);
+    var dm=m.filter(drives), ov=overrides[date];
+    info.fixed=(ov!==undefined&&m.indexOf(ov)>=0&&drives(ov)); // jemand ist fest als Fahrer eingetragen
     // Nur einer kann überhaupt fahren (die anderen fahren nie): zählt wie eine Einzelfahrt
     if(m.length===1||dm.length===1){
       info.riders=m.filter(function(i){return i!==dm[0];});
@@ -354,8 +372,8 @@ function simulate(){
       var c=cnt[info.mask]=cnt[info.mask]||zero(0);
       var cands=m.filter(function(i){return info.canDrive[i];});
       if(cands.length)info.auto=choose(cands,c,tot,last);
-      var d=info.auto, ov=overrides[date];
-      if(ov!==undefined&&m.indexOf(ov)>=0&&drives(ov)){d=ov;info.overridden=(ov!==info.auto);}
+      var d=info.auto;
+      if(info.fixed){d=ov;info.overridden=(ov!==info.auto);}
       info.driver=d; info.nobody=(d===null);
       if(d!==null){c[d]++;tot[d]++;last[d]=seq++;}
     }
@@ -462,12 +480,12 @@ function dayHtml(sim){
     sign='<div class="sign"><p class="s-top">Noch offen</p><p class="s-big">Nur '+esc(nm(info.members[0]))+' eingetragen</p><p class="s-sub">'+esc(nm(info.members[0]))+' fährt nicht selbst. Es braucht noch jemanden, der fährt.</p></div>';
   }else if(info.solo){
     var rd=info.riders||[];
-    sign='<div class="sign"><p class="s-top">Einzelfahrt</p><p class="s-big">'+esc(nm(info.driver))+(rd.length?' fährt, '+esc(label(rd))+' '+(rd.length>1?'fahren':'fährt')+' mit':' fährt allein')+'</p><p class="s-sub">Einzelfahrten zählen nicht für die Reihenfolge'+(rd.length?', auch wenn nur jemand mitfährt, der nie selbst fährt':'')+'.</p></div>';
+    sign='<div class="sign"><p class="s-top">Einzelfahrt</p><p class="s-big">'+esc(nm(info.driver))+(rd.length?' fährt, '+esc(label(rd))+' '+(rd.length>1?'fahren':'fährt')+' mit':' fährt allein')+'</p><p class="s-sub">Einzelfahrten zählen nicht für die Reihenfolge'+(rd.length?', auch wenn nur jemand mitfährt, der nie selbst fährt':'')+'.</p>'+(info.fixed?'<span class="s-tag">Fest als Fahrer eingetragen</span>':'')+'</div>';
   }else if(info.nobody){
     sign='<div class="sign"><p class="s-top">Fahrer</p><p class="s-big">Niemand kann fahren</p><p class="s-sub">Keiner der Eingetragenen kann an diesem Tag fahren.</p></div>';
   }else{
-    var tag=info.overridden?'<span class="s-tag">Von Hand geändert, die Rechnung hätte '+esc(nm(info.auto))+' vorgesehen</span>':'';
-    var prov=sel<today?'':open.length?'<p class="s-sub">Vorläufig. Es fehlt noch die Antwort von '+esc(label(open))+'.</p>':'<p class="s-sub">Alle haben geantwortet.</p>';
+    var tag=info.fixed?'<span class="s-tag">Fest als Fahrer eingetragen'+(info.overridden&&info.auto!==null?', nach der Reihenfolge wäre '+esc(nm(info.auto))+' dran':'')+'</span>':'';
+    var prov=sel<today?'':open.length?'<p class="s-sub">'+(info.fixed?'':'Vorläufig. ')+'Es fehlt noch die Antwort von '+esc(label(open))+'.</p>':'<p class="s-sub">Alle haben geantwortet.</p>';
     sign='<div class="sign"><p class="s-top">Es fährt</p><p class="s-big">'+esc(nm(info.driver))+'</p><p class="s-sub">Gruppe: '+esc(label(info.members))+'. '+(KM*2)+' km für Hin- und Rückfahrt.</p>'+prov+tag+'</div>';
   }
   var pl='';
@@ -487,6 +505,12 @@ function dayHtml(sim){
     acts='<div class="actions"><div class="yn" role="group" aria-label="Deine Antwort für diesen Tag">'
       +'<button class="btn yes" data-act="yes" aria-pressed="'+mine+'">✓ Dabei</button>'
       +'<button class="btn no" data-act="no" aria-pressed="'+myOut+'">✗ Nicht dabei</button></div>';
+    if(drives(me)){
+      var fix=mine&&overrides[sel]===me;
+      acts+='<div><button class="btn drive" data-act="drive" aria-pressed="'+fix+'">'+(fix?'✓ ':'')+'Ich fahre an diesem Tag</button><p class="hint">'
+        +(fix?'Du bist fest als Fahrer eingetragen. Wenn andere zu- oder absagen, bleibt das so. Noch einmal tippen hebt es auf.'
+          :'Damit bist du dabei und fest als Fahrer eingetragen. Sonst entscheidet die Reihenfolge, und die kann sich ändern, wenn noch jemand zu- oder absagt.')+'</p></div>';
+    }
     if(mine&&drives(me)){
       acts+='<label class="chk"><input type="checkbox" id="cd"'+((my&&my.canDrive===false)?' checked':'')+'>Ich kann an diesem Tag nicht fahren</label>';
     }
@@ -670,7 +694,7 @@ function historyHtml(sim){
 }
 
 function rulesHtml(){
-  return '<details class="card"><summary>So wird gerechnet</summary><p class="hint">In jeder Gruppe fährt, wer in genau dieser Gruppe bisher am seltensten gefahren ist. Bei Gleichstand fährt, wer insgesamt weniger gefahren ist, danach wer länger nicht dran war. Wer eingetragen ist, aber nicht fahren kann, behält seinen Rückstand und ist beim nächsten Mal in dieser Gruppe wieder vorn. Wer im Urlaub ist, sagt ab und kommt an diesem Tag in keiner Gruppe vor. Wer eine Standardwoche festgelegt hat, gilt an diesen Tagen automatisch als dabei oder nicht dabei, bis er für den Tag selbst antwortet. An den Feiertagen in Baden-Württemberg sowie an Heiligabend und Silvester wird nicht gefahren, Antworten für diese Tage zählen nicht. Die Gruppenübersicht zählt bereits geplante Tage mit. Wer als „fährt nie“ markiert ist, fährt immer nur mit und wird bei der Reihenfolge nicht berücksichtigt. Einzelfahrten zählen nicht, auch dann nicht, wenn außer dem Fahrer nur jemand mitfährt, der nie selbst fährt. Wird ein früherer Tag nachträglich geändert, werden spätere Tage neu gerechnet.</p></details>';
+  return '<details class="card"><summary>So wird gerechnet</summary><p class="hint">In jeder Gruppe fährt, wer in genau dieser Gruppe bisher am seltensten gefahren ist. Bei Gleichstand fährt, wer insgesamt weniger gefahren ist, danach wer länger nicht dran war. Wer eingetragen ist, aber nicht fahren kann, behält seinen Rückstand und ist beim nächsten Mal in dieser Gruppe wieder vorn. Wer auf „Ich fahre an diesem Tag“ tippt, fährt unabhängig von der Reihenfolge, und die Fahrt zählt ganz normal mit. Wer im Urlaub ist, sagt ab und kommt an diesem Tag in keiner Gruppe vor. Wer eine Standardwoche festgelegt hat, gilt an diesen Tagen automatisch als dabei oder nicht dabei, bis er für den Tag selbst antwortet. An den Feiertagen in Baden-Württemberg sowie an Heiligabend und Silvester wird nicht gefahren, Antworten für diese Tage zählen nicht. Die Gruppenübersicht zählt bereits geplante Tage mit. Wer als „fährt nie“ markiert ist, fährt immer nur mit und wird bei der Reihenfolge nicht berücksichtigt. Einzelfahrten zählen nicht, auch dann nicht, wenn außer dem Fahrer nur jemand mitfährt, der nie selbst fährt. Wird ein früherer Tag nachträglich geändert, werden spätere Tage neu gerechnet.</p></details>';
 }
 
 function formHtml(first){
@@ -744,6 +768,7 @@ document.addEventListener('click',function(e){
     if(cur.a===a){if(!cur.def)setAnswer(sel,me,null);}
     else setAnswer(sel,me,a);
   }
+  else if(a==='drive'&&me!==null){setDriver(sel,me);}
   else if(a==='wstep'){wk=addDays(wk,7*parseInt(t.getAttribute('data-d'),10));render();}
   else if(a==='wtoday'){wk=mondayOf(ymd(new Date()));render();}
   else if(a==='gotoday'){sel=t.getAttribute('data-d');goTab('start');}
@@ -761,9 +786,12 @@ document.addEventListener('change',function(e){
   var t=e.target;
   if(t.id==='dsel'){if(/^\d{4}-\d{2}-\d{2}$/.test(t.value)){sel=t.value;render();}}
   else if(t.id==='cd'&&me!==null){
-    write([{op:'set',key:'entries/'+sel+'_'+me,value:{date:sel,p:me,canDrive:!t.checked}}]);
+    var co=[{op:'set',key:'entries/'+sel+'_'+me,value:{date:sel,p:me,canDrive:!t.checked}}];
+    if(t.checked&&overrides[sel]===me)co.push({op:'delete',key:'overrides/'+sel});
+    write(co);
   }else if(t.id==='ovsel'){
     var k='overrides/'+sel;
+    if(!mayReplace(sel,t.value===''?-1:Number(t.value))){render();return;}
     if(t.value==='')write([{op:'delete',key:k}]);
     else write([{op:'set',key:k,value:{date:sel,driver:parseInt(t.value,10)}}]);
   }
